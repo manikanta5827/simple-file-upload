@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Direct S3 Upload through API Gateway (No Lambda)
+
+
+Parameters:
+    ExistingBucketName:
+      Type: String
+      Description: Name of existing S3 Bucket
+      
+Resources:
+
+  # UploadBucket:
+  #   Type: AWS::S3::Bucket
+  #   Properties:
+  #     BucketName: !Sub ${AWS::StackName}-uploads
+
+  ApiGatewayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${AWS::StackName}-apigw-s3-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: apigateway.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ApiGWToS3Policy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub arn:aws:s3:::${ExistingBucketName}/*
+
+  ApiGateway:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Name: DirectUploadAPI
+      DefinitionBody:
+        swagger: '2.0'
+        info:
+          title: S3 Direct Upload API
+          version: '1.0'
+        paths:
+          /upload/{key}:
+            put:
+              consumes:
+                - binary/octet-stream
+              produces:
+                - application/json
+              parameters:
+                - name: key
+                  in: path
+                  required: true
+                  type: string
+                - name: body
+                  in: body
+                  required: true
+                  schema:
+                    type: string
+                    format: binary
+              x-amazon-apigateway-integration:
+                type: aws
+                uri: !Sub
+                  - arn:aws:apigateway:${Region}:s3:path/${Bucket}/{object}
+                  - Region: !Ref AWS::Region
+                    Bucket: !Ref ExistingBucketName
+                    object: '{key}'
+                httpMethod: PUT
+                credentials: !GetAtt ApiGatewayRole.Arn
+                passthroughBehavior: when_no_match
+                requestParameters:
+                  integration.request.path.object: method.request.path.key
+                responses:
+                  default:
+                    statusCode: 200
+              responses:
+                '200':
+                  description: Upload successful
+
+Outputs:
+  ApiUrl:
+    Description: API endpoint for uploading
+    Value: !Sub https://${ApiGateway}.execute-api.${AWS::Region}.amazonaws.com/prod/upload/
